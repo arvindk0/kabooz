@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Kabooz — Real-Time Card Game</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230c1416'/><text x='32' y='46' text-anchor='middle' font-size='40' fill='%2334d399'>♠</text></svg>" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Bar (Bento Dashboard Header) -->
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <div class="brand" id="brand-home">
+          <span class="brand-suit">♠</span>
+          <div class="brand-copy">
+            <span class="brand-title">Kabooz</span>
+            <span class="brand-sub" id="header-subtitle">Memory, bluffing &amp; fast-reflex cards</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-bar-right">
+        <div class="room-controls" id="room-badge-wrap" hidden>
+          <button class="chip-btn" id="copy-link-btn" title="Copy shareable room link">
+            <span class="chip-muted">ROOM</span>
+            <strong id="header-room-code">----</strong>
+            <span class="chip-accent">Copy</span>
+          </button>
+
+          <select id="header-bot-speed" class="chip-select" title="AI Bot Speed" hidden>
+            <option value="chill">Bots: Chill</option>
+            <option value="normal" selected>Bots: Normal</option>
+            <option value="fast">Bots: Fast</option>
+          </select>
+
+          <div class="menu-wrap">
+            <button class="chip-btn chip-menu-btn" id="table-menu-btn" title="Game Options (Restart / New Game / Lobby)">
+              <span>↻</span>
+              <span class="menu-btn-label">Game</span>
+            </button>
+            <div id="table-menu-dropdown" class="dropdown-menu" hidden>
+              <button class="dropdown-item" id="menu-restart-round">
+                <strong>Restart Current Round</strong>
+                <span>Redeal this round, keep scores</span>
+              </button>
+              <button class="dropdown-item" id="menu-new-match">
+                <strong>New Game (Reset Scores)</strong>
+                <span>Fresh Round 1 with current players</span>
+              </button>
+              <button class="dropdown-item" id="menu-return-lobby">
+                <strong>Back to Lobby</strong>
+                <span>Change bots, players, or house rules</span>
+              </button>
+              <div class="dropdown-speed-row" id="menu-bot-speed-row" hidden>
+                <span>AI Bot Pace</span>
+                <select id="menu-bot-speed" class="select-input">
+                  <option value="chill">Chill</option>
+                  <option value="normal" selected>Normal</option>
+                  <option value="fast">Fast</option>
+                </select>
+              </div>
+              <div class="dropdown-sep"></div>
+              <button class="dropdown-item danger" id="menu-leave-table">
+                <strong>Leave Table</strong>
+                <span>Return to home screen</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button class="icon-btn" id="scoreboard-btn" title="Standings" hidden>🏆</button>
+        <button class="icon-btn" id="rules-btn" title="How to Play">?</button>
+        <button class="icon-btn" id="sound-btn" title="Toggle Sound">🔊</button>
+      </div>
+    </header>
+
+    <!-- Floating Toast Container (Bottom-Center so it never covers banners) -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Flying Card Animation Layer -->
+    <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+
+    <!-- Main Container -->
+    <main id="main-content" class="main-content">
+      <!-- View 1: Home (2-Column Bento Hero) -->
+      <section id="view-home" class="view view-home">
+        <div class="home-bento">
+          <!-- Left Pitch Column -->
+          <div class="home-pitch">
+            <div class="hero-pill">♠ 2–8 PLAYERS · REAL-TIME MULTIPLAYER · LAPTOP &amp; PHONE</div>
+            <h1 class="hero-headline">
+              Remember Your Hand.<br />
+              <span class="headline-accent">Outsmart the Table.</span>
+            </h1>
+            <p class="hero-desc">
+              Kabooz is a fast-paced hidden-card game of memory, blind draws, tactical powers, and split-second matching. Play solo against AI bots or share a room link with friends.
+            </p>
+
+            <div class="feature-stack">
+              <div class="bento-feature">
+                <div class="feature-icon emerald">🃏</div>
+                <div>
+                  <h3>Blind Deck Draws &amp; 7–K Powers</h3>
+                  <p>Draw blind from the deck—either blind-swap it into your grid or flip it to discard. Any 7–K hitting discard from a deck turn unlocks Peek, Spy, Jack, Queen &amp; King powers.</p>
+                </div>
+              </div>
+              <div class="bento-feature">
+                <div class="feature-icon amber">⚡</div>
+                <div>
+                  <h3>Live Move Tracking &amp; Tap-to-Match</h3>
+                  <p>Watch every discard and swap animated in real time. Tap <strong>SNAP</strong> whenever any table card matches the top discard—even an opponent's.</p>
+                </div>
+              </div>
+              <div class="bento-feature">
+                <div class="feature-icon violet">🔔</div>
+                <div>
+                  <h3>Call KABOO at ≤ 3 Points</h3>
+                  <p>Red Kings are <strong>-1</strong>, Aces are <strong>1</strong>. Call KABOO anytime to lock your hand—or Counter-KABOO during the final round to steal the win.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Interactive Play Card -->
+          <div class="home-play-wrap">
+            <div class="bento-card play-card">
+              <div class="play-card-head">
+                <span class="play-card-title">♠ Join or Start a Table</span>
+                <span class="status-dot-pill" id="connection-pill">Connecting…</span>
+              </div>
+
+              <div class="form-group">
+                <label for="player-name-input">YOUR NICKNAME</label>
+                <input id="player-name-input" type="text" maxlength="18" placeholder="e.g. Arvind" autocomplete="nickname" />
+              </div>
+
+              <div class="play-primary-actions">
+                <button id="quick-solo-btn" class="btn btn-primary btn-lg">
+                  ⚡ Quick Play vs 2 AI Bots
+                </button>
+                <button id="create-room-btn" class="btn btn-secondary btn-lg">
+                  Create Private Table (Invite Friends)
+                </button>
+              </div>
+
+              <div class="divider"><span>OR JOIN WITH A 4-LETTER CODE</span></div>
+
+              <div class="join-row">
+                <input id="join-code-input" type="text" maxlength="4" placeholder="CODE" autocapitalize="characters" />
+                <button id="join-room-btn" class="btn btn-outline">Join Room</button>
+              </div>
+            </div>
+
+            <div class="card-values-strip">
+              <span><b class="emerald-text">Joker</b> -2</span>
+              <span><b class="red-text">K♥/♦</b> -1</span>
+              <span><b>A</b> 1</span>
+              <span><b>2–10</b> face</span>
+              <span><b>J/Q/K♠♣</b> 10</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 2: Lobby -->
+      <section id="view-lobby" class="view view-lobby" hidden>
+        <div class="bento-card lobby-card">
+          <div class="lobby-header">
+            <div>
+              <span class="micro-label">PRIVATE TABLE LOBBY</span>
+              <h2>Table <span id="lobby-room-code" class="emerald-text">----</span></h2>
+            </div>
+            <button id="lobby-copy-btn" class="btn btn-outline">🔗 Copy Invite Link</button>
+          </div>
+
+          <div class="invite-box">
+            <input id="invite-link-input" type="text" readonly />
+          </div>
+
+          <div class="lobby-grid">
+            <div class="bento-inset">
+              <div class="section-head">
+                <span class="micro-label">SEATED PLAYERS (<span id="lobby-player-count">0</span>/8)</span>
+                <button id="add-bot-btn" class="btn btn-sm btn-secondary" hidden>+ Add AI Bot</button>
+              </div>
+              <ul id="lobby-player-list" class="player-list"></ul>
+            </div>
+
+            <div class="bento-inset">
+              <span class="micro-label">TABLE SETTINGS</span>
+              <div class="setting-row">
+                <div>
+                  <strong>Include Jokers (2 cards)</strong>
+                  <p class="setting-desc">Jokers count as -2 points.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="setting-jokers" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <strong>Match Target Score</strong>
+                  <p class="setting-desc">Lowest total wins when someone hits target.</p>
+                </div>
+                <select id="setting-target-score" class="select-input">
+                  <option value="50">50 pts (Quick)</option>
+                  <option value="100" selected>100 pts (Classic)</option>
+                  <option value="150">150 pts (Long)</option>
+                  <option value="0">Endless</option>
+                </select>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <strong>AI Bot Pace</strong>
+                  <p class="setting-desc">Adjust anytime during play too.</p>
+                </div>
+                <select id="setting-bot-speed" class="select-input">
+                  <option value="chill">Chill (Easy to follow)</option>
+                  <option value="normal" selected>Normal</option>
+                  <option value="fast">Fast</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="lobby-footer">
+            <button id="leave-lobby-btn" class="btn btn-ghost">Leave</button>
+            <button id="start-game-btn" class="btn btn-primary btn-lg" hidden>Deal Cards &amp; Start</button>
+            <span id="waiting-host-msg" class="muted-text" hidden>Waiting for host to deal cards…</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 3: Active Tabletop (Bento Workspace) -->
+      <section id="view-table" class="view view-table" hidden>
+        <!-- Full-Width Live Status Banner -->
+        <div id="status-banner" class="status-banner">
+          <div class="status-left">
+            <span id="status-pill" class="status-mode-pill">TURN</span>
+            <div id="status-text" class="status-text">Dealing cards…</div>
+          </div>
+          <div class="status-right">
+            <div id="status-timer" class="status-timer" hidden></div>
+          </div>
+        </div>
+
+        <!-- Bento 2-Column Workspace (Arena + Live Tracker Sidebar) -->
+        <div class="table-workspace">
+          <!-- Primary Game Arena -->
+          <div class="bento-card arena-card">
+            <!-- Opponents -->
+            <div id="opponents-area" class="opponents-area"></div>
+
+            <!-- Center Felt Mat: Draw Pile, Active Drawn Staging, Discard Pile -->
+            <div class="center-mat">
+              <div class="pile-slot">
+                <span class="micro-label">DRAW PILE (<span id="draw-count">0</span>)</span>
+                <button id="draw-pile-btn" class="card-pile draw-pile" data-anchor="deck" aria-label="Draw blind card from deck">
+                  <div class="card card-back pile-card">
+                    <div class="card-back-pattern"><span>K</span></div>
+                  </div>
+                </button>
+                <span class="pile-hint" id="draw-hint">Blind draw</span>
+              </div>
+
+              <div id="drawn-staging" class="drawn-staging" hidden>
+                <span class="micro-label" id="drawn-label">BLIND DRAW</span>
+                <div id="drawn-card-mount"></div>
+                <div class="drawn-actions" id="drawn-actions"></div>
+              </div>
+
+              <div class="pile-slot">
+                <span class="micro-label">DISCARD (<span id="discard-count">0</span>)</span>
+                <div class="discard-wrap">
+                  <button id="discard-pile-btn" class="card-pile discard-pile" data-anchor="discard" aria-label="Take top discard card">
+                    <div id="top-discard-mount"></div>
+                  </button>
+                  <button id="snap-btn" class="btn btn-snap" hidden>⚡ SNAP</button>
+                </div>
+                <span class="pile-hint" id="discard-hint">Tap to take &amp; swap</span>
+              </div>
+            </div>
+
+            <!-- Contextual Action Bar -->
+            <div id="action-bar" class="action-bar"></div>
+
+            <!-- Player's Own Hand -->
+            <div id="my-seat" class="my-seat">
+              <div class="my-seat-header">
+                <div class="seat-identity">
+                  <span id="my-name" class="seat-name">You</span>
+                  <span id="my-badges" class="seat-badges"></span>
+                </div>
+                <div class="seat-score">Total: <strong id="my-total-score">0</strong> pts</div>
+              </div>
+              <div id="my-cards" class="card-grid my-card-grid"></div>
+            </div>
+          </div>
+
+          <!-- Right Bento Sidebar: Live Move Feed & Mini Standings -->
+          <aside class="tracker-column">
+            <div class="kpi-row">
+              <div class="bento-card kpi-card">
+                <span class="micro-label">ROUND</span>
+                <div class="kpi-value" id="kpi-round">1</div>
+                <span class="kpi-sub" id="kpi-target">Target: 100 pts</span>
+              </div>
+              <div class="bento-card kpi-card">
+                <span class="micro-label">LEADING</span>
+                <div class="kpi-value emerald-text" id="kpi-leader">—</div>
+                <span class="kpi-sub" id="kpi-leader-pts">0 pts</span>
+              </div>
+            </div>
+
+            <div class="bento-card reference-card">
+              <div class="card-head-row">
+                <span class="micro-label">QUICK REFERENCE</span>
+                <span class="feed-legend">No spoilers — pure memory</span>
+              </div>
+
+              <div class="ref-values-grid">
+                <div class="ref-val-chip"><span class="ref-rank emerald-text">Joker</span><b>-2</b></div>
+                <div class="ref-val-chip red"><span class="ref-rank">K♥/♦</span><b>-1</b></div>
+                <div class="ref-val-chip"><span class="ref-rank">A · 2–10</span><b>Face</b></div>
+                <div class="ref-val-chip"><span class="ref-rank">J Q K♠♣</span><b>10</b></div>
+              </div>
+
+              <ul class="ref-power-list">
+                <li><span class="power-pill violet">7 · 8</span><span>Peek 1 of your own cards</span></li>
+                <li><span class="power-pill violet">9 · 10</span><span>Spy on 1 opponent's card</span></li>
+                <li><span class="power-pill sky">J</span><span>Blind-swap any 2 cards</span></li>
+                <li><span class="power-pill emerald">Q</span><span>Swap 1 own + 1 opp &amp; peek</span></li>
+                <li><span class="power-pill amber">K</span><span>Peek any 2, swap or keep</span></li>
+              </ul>
+
+              <div class="ref-controls-tip">
+                <span>🖐️ <strong>Drag &amp; drop</strong> cards or tap</span>
+                <span>⌨️ <code>Space</code> = ⚡ SNAP</span>
+              </div>
+            </div>
+
+            <div class="bento-card standings-card">
+              <div class="card-head-row">
+                <span class="micro-label">TABLE STANDINGS</span>
+                <span class="feed-legend">Lowest wins</span>
+              </div>
+              <ul id="mini-standings" class="mini-standings"></ul>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <!-- Round / Match Summary Modal -->
+    <div id="summary-modal" class="modal-backdrop" hidden>
+      <div class="modal-card summary-modal-card">
+        <div class="modal-header">
+          <div>
+            <span class="micro-label emerald-text" id="summary-eyebrow">ROUND COMPLETE</span>
+            <h2 id="summary-title">Round Results</h2>
+          </div>
+          <button class="icon-btn" id="close-summary-btn" title="Inspect Cards">✕</button>
+        </div>
+        <p id="summary-subtitle" class="summary-subtitle"></p>
+        <div class="table-scroll">
+          <table class="score-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Hand</th>
+                <th>Penalty</th>
+                <th>Round</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody id="summary-tbody"></tbody>
+          </table>
+        </div>
+        <div class="modal-footer">
+          <button id="inspect-table-btn" class="btn btn-ghost">Inspect Cards</button>
+          <button id="next-round-btn" class="btn btn-primary btn-lg" hidden>Deal Next Round</button>
+          <span id="summary-waiting-host" class="muted-text" hidden>Waiting for host…</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scoreboard Modal -->
+    <div id="scoreboard-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Table Standings</h2>
+          <button class="icon-btn" data-close-modal="scoreboard-modal">✕</button>
+        </div>
+        <div class="table-scroll">
+          <table class="score-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Cards Left</th>
+                <th>Total Points</th>
+              </tr>
+            </thead>
+            <tbody id="scoreboard-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rules Modal -->
+    <div id="rules-modal" class="modal-backdrop" hidden>
+      <div class="modal-card rules-modal-card">
+        <div class="modal-header">
+          <h2>How to Play Kabooz</h2>
+          <button class="icon-btn" data-close-modal="rules-modal">✕</button>
+        </div>
+        <div class="rules-body">
+          <p><strong>Goal:</strong> Finish with the <strong>fewest points</strong>. Start with 4 face-down cards and peek at your bottom 2 (#3 &amp; #4) once.</p>
+          <h4>Card Values</h4>
+          <ul class="rules-list">
+            <li><span class="emerald-text">Joker (optional)</span>: <strong>-2 pts</strong></li>
+            <li><span class="red-text">Red King (♥/♦)</span>: <strong>-1 pt</strong></li>
+            <li>Ace: <strong>1 pt</strong> · 2–10: <strong>face value</strong></li>
+            <li>Jack, Queen, Black King (♠/♣): <strong>10 pts</strong></li>
+          </ul>
+          <h4>On Your Turn</h4>
+          <ul class="rules-list">
+            <li><strong>Draw Pile (Blind):</strong> Pick up the top deck card <em>without seeing it</em>. Either <strong>blind-swap</strong> it into one of your slots (flipping your old card onto discard) OR <strong>flip &amp; discard</strong> it directly.</li>
+            <li><strong>Discard Pile (Visible):</strong> Take the face-up top discard card and swap it into one of your slots.</li>
+            <li><strong>Powers trigger</strong> whenever any <b>7–K</b> is discarded during your turn (whether flipped straight from Draw Pile, swapped out via Draw Pile, or swapped out via Discard Pile!).</li>
+          </ul>
+          <h4>Special Powers</h4>
+          <ul class="rules-list">
+            <li><strong>7, 8:</strong> Peek at 1 of your own cards.</li>
+            <li><strong>9, 10:</strong> Peek at 1 opponent's card.</li>
+            <li><strong>Jack:</strong> Blind-swap any 2 cards on the table.</li>
+            <li><strong>Queen:</strong> Swap 1 of your cards with 1 opponent's card &amp; peek at the card you receive.</li>
+            <li><strong>King (all 4):</strong> Peek at any 2 cards, decide whether to swap, and announce your decision.</li>
+          </ul>
+          <h4>⚡ Snap / Tap-to-Match (Anytime!)</h4>
+          <p>Whenever a card on the table matches the rank on top of the discard pile, tap <strong>⚡ SNAP</strong> (or press <code>Space</code>)! Match ≥ 1 card from your own or an opponent's grid. Matching an opponent's card lets you slide one of yours into their spot. Wrong guess or 0 matches = <strong>+1 blind penalty card</strong>. Emptying your hand triggers <strong>Auto-KABOO</strong>.</p>
+          <h4>🔔 Calling KABOO &amp; Counter-KABOO</h4>
+          <ul class="rules-list">
+            <li>Right <strong>after playing your turn</strong> (and any triggered power), choose <strong>End Turn</strong> to pass or <strong>Call KABOO!</strong> to lock your cards and begin the final round.</li>
+            <li>Opponents get 1 final turn—or can skip it to call <strong>Counter-KABOO</strong>.</li>
+            <li><strong>Scoring:</strong> Winner gets <strong>0 pts</strong>. The Kaboo caller wins only with <strong>≤ 3 pts</strong> and strictly the lowest score (caller loses ties). Failed callers take <strong>hand points + 20 penalty</strong>.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
