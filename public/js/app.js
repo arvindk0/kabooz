@@ -29,7 +29,12 @@ const state = {
   summaryDismissedForRound: null,
   timerBaseTime: 0,
   reconnectAttempt: 0,
-  slotHighlights: new Map() // "pid:slot" => { kind, color, label, expiresAt }
+  slotHighlights: new Map(), // "pid:slot" => { kind, color, label, expiresAt }
+  focusedOpponentId: null,
+  lastActiveOpponentId: null,
+  dualOpponentIds: null,     // [idA, idB] when showing 2 opponents side-by-side on mobile stage
+  dualExpiresAt: 0,
+  lastSpotlightMode: false
 };
 
 const $ = (id) => document.getElementById(id);
@@ -273,6 +278,10 @@ function connectWs() {
       state.sessionToken = null;
       state.game = null;
       state.slotHighlights.clear();
+      state.focusedOpponentId = null;
+      state.lastActiveOpponentId = null;
+      state.dualOpponentIds = null;
+      state.dualExpiresAt = 0;
       els.tableMenuDropdown.hidden = true;
       window.history.replaceState(null, '', '/');
       render();
@@ -470,12 +479,165 @@ function applyGameState(next) {
     state.summaryDismissedForRound = null;
   }
 
-  // Register slot callouts BEFORE render so badges appear on this exact frame!
+  // Register slot callouts & update mobile spotlight BEFORE render so badges and flying anchors exist on this frame!
+  updateMobileSpotlight(next, prev, newEvent);
   if (newEvent) {
     processNewEventEffects(newEvent);
   }
 
   render();
+}
+
+// ============================================================================
+// Mobile Seat Rail + Dynamic Spotlight State (4+ players on portrait phones)
+// ============================================================================
+
+function isMobilePortraitViewport() {
+  return window.innerWidth <= 720 && window.innerHeight >= window.innerWidth;
+}
+
+function isMobileSpotlightMode(g) {
+  if (!g) return false;
+  if (g.phase === 'lobby' || g.phase === 'round_over' || g.phase === 'match_over') return false;
+  if (g.players.length < 4) return false; // Threshold: 4+ players (3+ opponents)
+  return isMobilePortraitViewport();
+}
+
+function shortSeatName(name) {
+  return String(name || '').replace(/\s*\(Bot\)\s*$/i, '').trim() || name;
+}
+
+function updateMobileSpotlight(next, prev, ev) {
+  const oppIds = next.players.filter((p) => p.id !== next.you_id).map((p) => p.id);
+  const isOpp = (id) => id != null && oppIds.includes(id);
+
+  if (oppIds.length === 0) {
+    state.focusedOpponentId = null;
+    state.lastActiveOpponentId = null;
+    state.dualOpponentIds = null;
+    return;
+  }
+
+  // Keep references valid if players changed
+  if (!isOpp(state.lastActiveOpponentId)) state.lastActiveOpponentId = oppIds[0];
+  if (!isOpp(state.focusedOpponentId)) state.focusedOpponentId = state.lastActiveOpponentId;
+  if (state.dualOpponentIds && !state.dualOpponentIds.every(isOpp)) {
+    state.dualOpponentIds = null;
+    state.dualExpiresAt = 0;
+  }
+
+  // Track turn transitions cleanly
+  const prevTurn = prev ? prev.current_player_id : null;
+  const currTurn = next.current_player_id;
+  const userHoldingSnap = next.snap_state && next.snap_state.claimer_id === next.you_id;
+
+  if (next.phase === 'initial_peek' && (!prev || prev.phase !== 'initial_peek')) {
+    state.dualOpponentIds = null;
+    state.dualExpiresAt = 0;
+    state.lastActiveOpponentId = oppIds[0];
+    state.focusedOpponentId = oppIds[0];
+  }
+
+  if (isOpp(currTurn) && currTurn !== prevTurn) {
+    state.lastActiveOpponentId = currTurn;
+    if (!userHoldingSnap) {
+      state.focusedOpponentId = currTurn;
+    }
+  }
+
+  // React to specific game events so animations & callouts are always mounted on stage!
+  if (ev) {
+    const t = ev.type;
+    if (t === 'restart' || t === 'new_match' || t === 'round_start') {
+      state.dualOpponentIds = null;
+      state.dualExpiresAt = 0;
+      state.focusedOpponentId = oppIds[0];
+      state.lastActiveOpponentId = oppIds[0];
+    } else if (
+      (t === 'effect_swap' || t === 'effect_queen_swap' || t === 'effect_king_swap' || t === 'effect_king_peek' || t === 'effect_king_keep') &&
+      Array.isArray(ev.targets) && ev.targets.length === 2
+    ) {
+      const involvedOpps = [...new Set(ev.targets.map((x) => x.player_id).filter(isOpp))];
+      if (involvedOpps.length === 2) {
+        state.dualOpponentIds = involvedOpps;
+        state.dualExpiresAt = Date.now() + 4800;
+        state.focusedOpponentId = involvedOpps[0];
+        state.lastActiveOpponentId = isOpp(ev.actor_id) ? ev.actor_id : involvedOpps[0];
+      } else if (involvedOpps.length === 1) {
+        state.dualOpponentIds = null;
+        state.dualExpiresAt = 0;
+        state.focusedOpponentId = involvedOpps[0];
+        if (isOpp(ev.actor_id)) state.lastActiveOpponentId = ev.actor_id;
+      }
+    } else if ((t === 'snap_match_opponent' || t === 'snap_give') && isOpp(ev.target_player_id)) {
+      if (isOpp(ev.actor_id) && ev.actor_id !== ev.target_player_id) {
+        state.dualOpponentIds = [ev.actor_id, ev.target_player_id];
+        state.dualExpiresAt = Date.now() + 4800;
+        state.focusedOpponentId = ev.target_player_id;
+      } else {
+        state.dualOpponentIds = null;
+        state.focusedOpponentId = ev.target_player_id;
+      }
+    } else if ((t === 'effect_peek' || t === 'snap_match' || t === 'snap_miss') && isOpp(ev.target_player_id)) {
+      state.dualOpponentIds = null;
+      state.focusedOpponentId = ev.target_player_id;
+      if (isOpp(ev.actor_id)) state.lastActiveOpponentId = ev.actor_id;
+    } else if ((t === 'draw_deck' || t === 'draw_discard' || t === 'discard' || t === 'swap_drawn' || t === 'snap_claim') && isOpp(ev.actor_id)) {
+      if (!userHoldingSnap) {
+        state.dualOpponentIds = null;
+        state.dualExpiresAt = 0;
+        state.focusedOpponentId = ev.actor_id;
+        state.lastActiveOpponentId = ev.actor_id;
+      }
+    } else if ((t === 'kaboo' || t === 'counter_kaboo' || t === 'auto_kaboo') && isOpp(ev.actor_id)) {
+      state.dualOpponentIds = null;
+      state.focusedOpponentId = ev.actor_id;
+      state.lastActiveOpponentId = ev.actor_id;
+    }
+  }
+
+  // Always auto-focus the opponent waiting to receive a SNAP give-card from you
+  if (userHoldingSnap && next.snap_state.step === 'give_card' && isOpp(next.snap_state.give_to_player_id)) {
+    state.dualOpponentIds = null;
+    state.focusedOpponentId = next.snap_state.give_to_player_id;
+  }
+
+  // When it's your turn, default back to lastActiveOpponentId only when turn just landed on you
+  if (currTurn === next.you_id && prevTurn !== next.you_id && !state.dualOpponentIds) {
+    state.focusedOpponentId = state.lastActiveOpponentId || oppIds[0];
+  }
+}
+
+function getStagedOpponentIds(g, opponents) {
+  const oppIds = opponents.map((o) => o.id);
+  const isOpp = (id) => id != null && oppIds.includes(id);
+  const eff = g.pending_effect;
+
+  // 1. If YOU are currently viewing revealed card(s) (9/10 Spy, King decide), guarantee those opponent(s) are mounted!
+  if (g.turn_subphase === 'effect' && eff && eff.actor_id === g.you_id && Array.isArray(eff.revealed) && eff.revealed.length > 0) {
+    const revOpps = [...new Set(eff.revealed.map((r) => r.player_id).filter(isOpp))];
+    if (revOpps.length === 2) return revOpps;
+    if (revOpps.length === 1) return revOpps;
+  }
+
+  // 2. If YOU already selected 1 opponent card during a 2-card power and switched to another opponent, show both side-by-side!
+  if (state.selectedTargets.length === 1 && isOpp(state.selectedTargets[0].player_id)) {
+    const firstId = state.selectedTargets[0].player_id;
+    const secondId = isOpp(state.focusedOpponentId) ? state.focusedOpponentId : firstId;
+    if (firstId !== secondId) return [firstId, secondId];
+    return [firstId];
+  }
+
+  // 3. Active auto dual-spotlight (e.g. 2-opponent Jack/Queen/King swap or opponent snap-give)
+  if (state.dualOpponentIds && state.dualOpponentIds.length === 2 && state.dualOpponentIds.every(isOpp) && Date.now() < state.dualExpiresAt) {
+    return state.dualOpponentIds;
+  }
+
+  // 4. Single spotlight: focused opponent (manual tap or acting opponent or last active opponent on your turn)
+  const chosen = isOpp(state.focusedOpponentId)
+    ? state.focusedOpponentId
+    : (isOpp(state.lastActiveOpponentId) ? state.lastActiveOpponentId : oppIds[0]);
+  return chosen ? [chosen] : [];
 }
 
 // ============================================================================
@@ -606,53 +768,28 @@ function renderTable(g) {
   els.statusText.textContent = computeStatusText(g);
   updateCountdownPill();
 
-  // 2. Opponents (Active-Player Spotlight dims inactive seats unless you are targeting opponents!)
+  // 2. Opponents (Adaptive: Mobile Portrait 4+ players -> Seat Rail + Spotlight Stage; else all visible!)
   const targetingOpponents = !!snap || (
     isMyTurn && g.turn_subphase === 'effect' && eff && eff.stage === 'select' &&
     ['peek_opponent', 'jack_swap', 'queen_swap', 'king_peek_swap'].includes(eff.type)
   );
-  const spotlightOn = (g.phase === 'playing' || g.phase === 'final_round') && !targetingOpponents && !isMyTurn;
+  const mobileRailMode = isMobileSpotlightMode(g);
+  state.lastSpotlightMode = mobileRailMode;
+
+  const spotlightOn = !mobileRailMode && (g.phase === 'playing' || g.phase === 'final_round') && !targetingOpponents && !isMyTurn;
   els.opponentsArea.classList.toggle('spotlight-active', spotlightOn);
+  els.opponentsArea.classList.toggle('rail-mode', mobileRailMode);
+  els.viewTable.classList.toggle('mobile-compact-stage', mobileRailMode);
+  els.opponentsArea.dataset.oppCount = String(opponents.length);
 
   els.opponentsArea.innerHTML = '';
-  opponents.forEach((opp) => {
-    const hasSlotHl = opp.cards.some((_c, i) => state.slotHighlights.has(`${opp.id}:${i}`));
-    const seat = document.createElement('div');
-    seat.className = `opponent-seat${opp.is_current_turn ? ' is-turn' : ''}${opp.locked ? ' is-locked' : ''}${hasSlotHl ? ' has-highlight' : ''}`;
-
-    const top = document.createElement('div');
-    top.className = 'seat-top';
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'seat-name';
-    nameEl.textContent = opp.name;
-    top.appendChild(nameEl);
-
-    const ptsEl = document.createElement('span');
-    ptsEl.className = 'seat-pts';
-    ptsEl.textContent = `${opp.total_score} pts`;
-    top.appendChild(ptsEl);
-    seat.appendChild(top);
-
-    const badges = document.createElement('div');
-    badges.className = 'seat-badges';
-    badges.style.marginBottom = '6px';
-    if (opp.is_current_turn) badges.appendChild(makeBadge('ACTING', 'badge-ready'));
-    if (opp.is_kaboo_caller) badges.appendChild(makeBadge('KABOO', 'badge-kaboo'));
-    if (opp.is_counter_kaboo) badges.appendChild(makeBadge('COUNTER', 'badge-kaboo'));
-    if (opp.locked) badges.appendChild(makeBadge('LOCKED', 'badge-locked'));
-    if (g.phase === 'initial_peek' && opp.initial_peek_ready) badges.appendChild(makeBadge('READY', 'badge-ready'));
-    if (!opp.connected && !opp.is_bot) badges.appendChild(makeBadge('OFFLINE', 'badge-offline'));
-    if (badges.childNodes.length > 0) seat.appendChild(badges);
-
-    const grid = document.createElement('div');
-    grid.className = 'card-grid opponent-card-grid';
-    opp.cards.forEach((card, slotIdx) => {
-      grid.appendChild(renderSlot(g, opp, card, slotIdx, true));
+  if (mobileRailMode) {
+    renderMobileSeatRailAndStage(g, opponents, targetingOpponents);
+  } else {
+    opponents.forEach((opp) => {
+      els.opponentsArea.appendChild(buildOpponentSeatEl(g, opp, false));
     });
-    seat.appendChild(grid);
-    els.opponentsArea.appendChild(seat);
-  });
+  }
 
   // 3. Center Felt Mat
   els.drawCount.textContent = String(g.draw_pile_count);
@@ -750,8 +887,177 @@ function renderTable(g) {
     if (me.locked) els.myBadges.appendChild(makeBadge('LOCKED', 'badge-locked'));
 
     els.myCards.innerHTML = '';
+    els.myCards.classList.toggle('has-extra', me.cards.length > 4);
     me.cards.forEach((card, slotIdx) => {
       els.myCards.appendChild(renderSlot(g, me, card, slotIdx, false));
+    });
+  }
+}
+
+function buildOpponentSeatEl(g, opp, isStageSingle) {
+  const hasSlotHl = opp.cards.some((_c, i) => state.slotHighlights.has(`${opp.id}:${i}`));
+  const seat = document.createElement('div');
+  seat.className = `opponent-seat${opp.is_current_turn ? ' is-turn' : ''}${opp.locked ? ' is-locked' : ''}${hasSlotHl ? ' has-highlight' : ''}${isStageSingle ? ' is-stage-single' : ''}`;
+
+  const top = document.createElement('div');
+  top.className = 'seat-top';
+
+  const nameEl = document.createElement('span');
+  nameEl.className = 'seat-name';
+  nameEl.textContent = opp.name;
+  top.appendChild(nameEl);
+
+  const ptsEl = document.createElement('span');
+  ptsEl.className = 'seat-pts';
+  ptsEl.textContent = `${opp.total_score} pts`;
+  top.appendChild(ptsEl);
+  seat.appendChild(top);
+
+  const badges = document.createElement('div');
+  badges.className = 'seat-badges';
+  badges.style.marginBottom = '6px';
+  if (opp.is_current_turn) badges.appendChild(makeBadge('ACTING', 'badge-ready'));
+  if (opp.is_kaboo_caller) badges.appendChild(makeBadge('KABOO', 'badge-kaboo'));
+  if (opp.is_counter_kaboo) badges.appendChild(makeBadge('COUNTER', 'badge-kaboo'));
+  if (opp.locked) badges.appendChild(makeBadge('LOCKED', 'badge-locked'));
+  if (g.phase === 'initial_peek' && opp.initial_peek_ready) badges.appendChild(makeBadge('READY', 'badge-ready'));
+  if (!opp.connected && !opp.is_bot) badges.appendChild(makeBadge('OFFLINE', 'badge-offline'));
+  if (badges.childNodes.length > 0) seat.appendChild(badges);
+
+  const grid = document.createElement('div');
+  grid.className = `card-grid opponent-card-grid${opp.cards.length > 4 ? ' has-extra' : ''}`;
+  opp.cards.forEach((card, slotIdx) => {
+    grid.appendChild(renderSlot(g, opp, card, slotIdx, true));
+  });
+  seat.appendChild(grid);
+  return seat;
+}
+
+function renderMobileSeatRailAndStage(g, opponents, targetingOpponents) {
+  const stagedIds = getStagedOpponentIds(g, opponents);
+  const isDual = stagedIds.length === 2;
+
+  // 1. Compact Seat Rail across top
+  const rail = document.createElement('div');
+  rail.className = `seat-rail${opponents.length >= 5 ? ' is-scrollable' : ''}`;
+  rail.setAttribute('role', 'tablist');
+  rail.setAttribute('aria-label', 'Opponents');
+
+  let activeChipEl = null;
+
+  opponents.forEach((opp) => {
+    const isFocused = stagedIds.includes(opp.id);
+    const hasSlotHl = opp.cards.some((_c, i) => state.slotHighlights.has(`${opp.id}:${i}`));
+    const hasSelected = state.selectedTargets.some((t) => t.player_id === opp.id);
+    const canTargetSeat = targetingOpponents && !opp.locked;
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `seat-chip${isFocused ? ' is-focused' : ''}${opp.is_current_turn ? ' is-turn' : ''}${opp.locked ? ' is-locked' : ''}${hasSlotHl ? ' has-highlight' : ''}${hasSelected ? ' has-selected' : ''}${canTargetSeat ? ' is-targeting' : ''}`;
+    chip.setAttribute('role', 'tab');
+    chip.setAttribute('aria-selected', String(isFocused));
+    chip.setAttribute('aria-label', `View ${opp.name}, ${opp.card_count} cards, ${opp.total_score} points`);
+
+    const rowTop = document.createElement('div');
+    rowTop.className = 'seat-chip-top';
+    if (opp.is_current_turn) {
+      const dot = document.createElement('span');
+      dot.className = 'seat-turn-dot';
+      rowTop.appendChild(dot);
+    }
+    const label = document.createElement('span');
+    label.className = 'seat-chip-name';
+    label.textContent = shortSeatName(opp.name);
+    rowTop.appendChild(label);
+    if (opp.locked) {
+      const lock = document.createElement('span');
+      lock.className = 'seat-chip-lock';
+      lock.textContent = '🔒';
+      rowTop.appendChild(lock);
+    }
+    chip.appendChild(rowTop);
+
+    const rowBot = document.createElement('div');
+    rowBot.className = 'seat-chip-bot';
+
+    // Mini 2x2 slot presence dots (instant glance at who shed cards / Auto-KABOO threat!)
+    const miniDots = document.createElement('span');
+    miniDots.className = 'mini-grid-dots';
+    for (let i = 0; i < 4; i++) {
+      const d = document.createElement('span');
+      d.className = `mini-dot${opp.cards[i] ? ' filled' : ''}`;
+      miniDots.appendChild(d);
+    }
+    rowBot.appendChild(miniDots);
+
+    const extraCount = opp.cards.slice(4).filter(Boolean).length;
+    if (extraCount > 0) {
+      const extra = document.createElement('span');
+      extra.className = 'mini-extra';
+      extra.textContent = `+${extraCount}`;
+      rowBot.appendChild(extra);
+    }
+
+    const pts = document.createElement('span');
+    pts.className = 'seat-chip-pts';
+    pts.textContent = `${opp.total_score}p`;
+    rowBot.appendChild(pts);
+
+    chip.appendChild(rowBot);
+
+    chip.addEventListener('click', () => {
+      state.focusedOpponentId = opp.id;
+      // Clear auto dual timer when user explicitly picks a seat (1st-selected dual still works automatically!)
+      state.dualOpponentIds = null;
+      state.dualExpiresAt = 0;
+      render();
+    });
+
+    if (isFocused && !activeChipEl) activeChipEl = chip;
+    rail.appendChild(chip);
+  });
+
+  els.opponentsArea.appendChild(rail);
+
+  if (targetingOpponents) {
+    const hint = document.createElement('div');
+    hint.className = 'rail-target-hint';
+    hint.textContent = 'Tap any player chip above to switch view';
+    els.opponentsArea.appendChild(hint);
+  }
+
+  // 2. Dynamic Spotlight Stage (1 enlarged opponent, or 2 side-by-side during swaps/King!)
+  const stage = document.createElement('div');
+  stage.className = `spotlight-stage${isDual ? ' is-dual' : ' is-single'}`;
+
+  stagedIds.forEach((id, idx) => {
+    const opp = opponents.find((o) => o.id === id);
+    if (!opp) return;
+    if (isDual && idx === 1) {
+      const sep = document.createElement('div');
+      sep.className = 'dual-swap-icon';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '⇄';
+      stage.appendChild(sep);
+    }
+    const seatEl = buildOpponentSeatEl(g, opp, !isDual);
+    seatEl.classList.add('in-spotlight-stage');
+    if (g.current_player_id === g.you_id && opp.id === state.lastActiveOpponentId && !isDual && !targetingOpponents) {
+      const topBar = seatEl.querySelector('.seat-top');
+      if (topBar) {
+        const lastTag = makeBadge('LAST ACTED', 'badge-last');
+        topBar.insertBefore(lastTag, topBar.lastChild);
+      }
+    }
+    stage.appendChild(seatEl);
+  });
+
+  els.opponentsArea.appendChild(stage);
+
+  // Smoothly keep the focused chip visible if there are 5–7 opponents
+  if (activeChipEl && opponents.length >= 5) {
+    requestAnimationFrame(() => {
+      activeChipEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     });
   }
 }
@@ -1764,9 +2070,24 @@ function init() {
       state.ws.send(JSON.stringify({ action: 'ping' }));
     }
   }, 25000);
+  window.addEventListener('resize', () => {
+    if (!state.game || state.game.phase === 'lobby') return;
+    const nowMode = isMobileSpotlightMode(state.game);
+    if (nowMode !== state.lastSpotlightMode) {
+      cancelActiveDrag();
+      render();
+    }
+  });
+
   setInterval(() => {
     updateCountdownPill();
-    if (pruneSlotHighlights() && state.game && state.game.phase !== 'lobby') {
+    let needsRender = pruneSlotHighlights();
+    if (state.dualOpponentIds && Date.now() >= state.dualExpiresAt) {
+      state.dualOpponentIds = null;
+      state.dualExpiresAt = 0;
+      needsRender = true;
+    }
+    if (needsRender && state.game && state.game.phase !== 'lobby') {
       render();
     }
   }, 250);
